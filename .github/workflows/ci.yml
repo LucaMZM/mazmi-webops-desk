@@ -37,3 +37,79 @@ jobs:
           DB_CONNECTION: sqlite
           DB_DATABASE: database/database.sqlite
       - run: npm run build
+
+  mysql-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_only
+          MYSQL_DATABASE: webops_ci
+          MYSQL_USER: webops_ci
+          MYSQL_PASSWORD: ci_only_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: webops_ci
+      DB_USERNAME: webops_ci
+      DB_PASSWORD: ci_only_password
+      CI_EXPECTED_DB_DRIVER: mysql
+      APP_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql
+          coverage: none
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: composer install --no-interaction --prefer-dist
+      - run: npm ci
+      - run: cp .env.example .env
+      - run: php artisan key:generate
+      - run: php artisan migrate:fresh --seed --no-interaction
+      - run: php artisan test
+      - run: npm run build
+      - name: Explicitly seed demo data in disposable database
+        run: php artisan migrate:fresh --seed --seeder=DemoSeeder --no-interaction
+      - name: Install isolated browser tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/webops-browser" --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/webops-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Start application
+        run: |
+          php artisan serve --host=127.0.0.1 --port=8000 > "$RUNNER_TEMP/webops-server.log" 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/login > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Capture current UI and verify authenticated views
+        env:
+          NODE_PATH: ${{ runner.temp }}/webops-browser/node_modules
+          CAPTURE_DIR: ${{ runner.temp }}/webops-screenshots
+        run: node scripts/capture-portfolio.cjs
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: webops-current-screenshots
+          path: ${{ runner.temp }}/webops-screenshots/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Server logs on failure
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/webops-server.log" ]; then tail -100 "$RUNNER_TEMP/webops-server.log"; fi
