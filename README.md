@@ -307,6 +307,12 @@ Laravel concentra las reglas, la validación y la autorización en el servidor. 
 
 <a id="mejoras"></a>
 
+## Verificación automatizada y capturas
+
+El CI ejecuta las pruebas tanto con SQLite como con MySQL 8.4 en un servicio efímero. El job de MySQL valida explícitamente el driver real y, después de las pruebas, carga datos ficticios con `DemoSeeder` para comprobar la navegación en Chromium.
+
+Las capturas actuales se generan automáticamente como el artefacto `webops-current-screenshots` en la pestaña Actions (retención de 14 días). No se sobrescriben las imágenes históricas del README sin revisarlas. El workflow no utiliza datos ni credenciales de producción.
+
 ## Próximas mejoras
 
 - Exportación de reportes a PDF desde el servidor.
